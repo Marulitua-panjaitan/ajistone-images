@@ -64,7 +64,9 @@ const ManagePhotos = () => {
       formData.append('upload_preset', import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET);
       formData.append('folder', 'arsip_digital');
       
-      if (!isDraft) { formData.append('moderation', 'aws_rek'); }
+      // PERBAIKAN: Kita hapus append('moderation') dari sini karena Cloudinary melarangnya 
+      // untuk Unsigned Upload. Moderasi AI harus diaktifkan langsung di Dashboard Cloudinary 
+      // pada Upload Preset 'galeri_batam' Ketua.
 
       const response = await fetch(
         `https://api.cloudinary.com/v1_1/${import.meta.env.VITE_CLOUDINARY_CLOUD_NAME}/image/upload`,
@@ -72,15 +74,24 @@ const ManagePhotos = () => {
       );
       
       const data = await response.json();
+
+      if (data.error) {
+        throw new Error(data.error.message);
+      }
       
-      if (!isDraft && data.moderation && data.moderation[0].status === 'rejected') {
-        setIsUploading(false); setProgress(0);
-        return Swal.fire({ 
-          icon: 'error', 
-          title: 'Konten Dilarang!', 
-          text: 'Maaf Ketua, foto mengandung unsur pornografi. Postingan Publik dibatalkan otomatis oleh AI.',
-          confirmButtonColor: '#ef4444'
-        });
+      // LOGIKA CEK MODERASI TETAP ADA (Jika Ketua sudah aktifkan AWS Rek di Dashboard)
+      if (!isDraft && data.moderation) {
+        const awsStatus = data.moderation.find(m => m.kind === 'aws_rek');
+        if (awsStatus && awsStatus.status === 'rejected') {
+          setIsUploading(false); 
+          setProgress(0);
+          return Swal.fire({ 
+            icon: 'error', 
+            title: 'AI Mendeteksi Hal Negatif!', 
+            text: 'Maaf Ketua, foto ini terdeteksi konten dilarang oleh AI Cloudinary.',
+            confirmButtonColor: '#ef4444'
+          });
+        }
       }
 
       const optimizedUrl = data.secure_url.replace('/upload/', '/upload/f_auto,q_auto/');
@@ -103,12 +114,18 @@ const ManagePhotos = () => {
       }, 800);
 
     } catch (error) {
-      Swal.fire({ icon: 'error', title: 'Gagal', text: 'Konten Mengandung Hal Negatif Ketua!' });
+      console.error("Upload Error:", error);
+      Swal.fire({ 
+        icon: 'error', 
+        title: 'Gagal Upload', 
+        text: error.message 
+      });
       setIsUploading(false);
+      setProgress(0);
     }
   };
 
-  // --- UPDATE FUNGSI HAPUS SAKTI SUPER ADMIN ---
+  // ... (Sisa kode handleDelete dan Return sama seperti sebelumnya)
   const handleDelete = async (id) => {
     const result = await Swal.fire({
       title: 'Hapus Permanen?',
@@ -124,15 +141,10 @@ const ManagePhotos = () => {
 
     if (result.isConfirmed) {
       try {
-        // 1. Eksekusi hapus di database
         await deleteDoc(doc(db, "photos", id));
-        
-        // 2. Optimistic Update: Hapus langsung dari state agar UI tidak "kedip"
         setPhotos(prevPhotos => prevPhotos.filter(photo => photo.id !== id));
-        
         Swal.fire({ icon: 'success', title: 'Terhapus!', timer: 800, showConfirmButton: false });
       } catch (err) {
-        console.error("Gagal Hapus:", err);
         Swal.fire({ icon: 'error', title: 'Gagal!', text: 'Pastikan Firebase Rules mengizinkan Admin menghapus.' });
       }
     }
